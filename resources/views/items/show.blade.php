@@ -24,10 +24,10 @@
 
             <dl class="facts">
                 <dt>Atrašanas vieta</dt>
-                <dd>{{ $item->found_on->format('d.m.Y') }}</dd>
+                <dd>{{ $item->location }}</dd>
 
                 <dt>Atrašanas datums</dt>
-                <dd>{{ $item->location }}</dd>
+                <dd>{{ $item->found_on->format('d.m.Y') }}</dd>
             </dl>
 
             <div class="actions">
