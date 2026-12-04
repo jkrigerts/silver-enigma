@@ -1,0 +1,101 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    env:
+      # Folder with checks that are not stored in this repository (set when the template is built).
+      CHECKS_URL: 'https://raw.githubusercontent.com/jkrigerts/lapitava-checks/main/atradumi'
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # full history, so the pull request can be compared with main
+
+      # Pull requests only. The branch name must name a known work item:
+      #   fix/ATR-000-swapped-labels, change/ATR-010-returned-status, review/ATR-008-robis
+      # A work item is known if tests/Tickets has its test, .github/work-items-manual.txt lists it,
+      # or work-items.txt in the checks folder lists it (work items added later in the course).
+      - name: Check the work item
+        id: item
+        if: github.event_name == 'pull_request'
+        env:
+          BRANCH: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+        run: |
+          ID=$(echo "$BRANCH" | grep -oiE '^(fix|change|review)/ATR-[0-9]{3}(-|$)' | grep -oiE 'ATR-[0-9]{3}' | tr '[:lower:]' '[:upper:]' || true)
+          if [ -z "$ID" ]; then
+            echo "::error::Branch name '$BRANCH' does not follow the rule. Use fix/ATR-000-short-description or change/ATR-000-short-description."
+            exit 1
+          fi
+          FILE="tests/Tickets/$(echo "$ID" | tr -d '-')Test.php"
+          if [ -f "$FILE" ]; then
+            echo "Work item $ID has an automated test: $FILE"
+          elif grep -qE "^$ID\b" .github/work-items-manual.txt; then
+            echo "::notice::Work item $ID has no automated test. A colleague checks it by hand."
+            FILE=""
+          elif [ -n "$CHECKS_URL" ] && curl -fsSL "$CHECKS_URL/work-items.txt" 2>/dev/null | grep -qE "^$ID\b"; then
+            echo "Work item $ID is checked by the additional checks."
+            FILE=""
+          else
+            echo "::error::Work item $ID is unknown. Check the number in the branch name against the issue."
+            exit 1
+          fi
+          echo "id=$ID" >> "$GITHUB_OUTPUT"
+          echo "file=$FILE" >> "$GITHUB_OUTPUT"
+
+          # Tests and checks belong to the team, not to one work item.
+          CHANGED=$(git diff --name-only "origin/$BASE...HEAD" -- tests .github phpunit.xml)
+          if [ -n "$CHANGED" ]; then
+            echo "::error::This pull request changes tests or checks. Undo these changes:"
+            echo "$CHANGED"
+            exit 1
+          fi
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: mbstring, pdo_sqlite, sqlite3, gd
+          coverage: none
+
+      - name: Install PHP packages
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Prepare the application
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+
+      - name: Run all tests
+        run: php artisan test
+
+      - name: Run the test of this work item
+        if: github.event_name == 'pull_request' && steps.item.outputs.file != ''
+        env:
+          FILE: ${{ steps.item.outputs.file }}
+        run: php artisan test "$FILE"
+
+      # Some work items have additional checks that are not stored in this repository.
+      - name: Run additional checks of this work item
+        if: github.event_name == 'pull_request'
+        env:
+          ID: ${{ steps.item.outputs.id }}
+        run: |
+          if [ -z "$CHECKS_URL" ]; then
+            echo "No additional checks configured."
+            exit 0
+          fi
+          NAME="$(echo "$ID" | tr -d '-')ExtraTest.php"
+          mkdir -p tests/Tickets/Extra
+          if curl -fsSL "$CHECKS_URL/$NAME" -o "tests/Tickets/Extra/$NAME"; then
+            php artisan test "tests/Tickets/Extra/$NAME"
+          else
+            rm -f "tests/Tickets/Extra/$NAME"
+            echo "No additional checks for $ID."
+          fi

@@ -1,0 +1,5 @@
+# Work items without an automated test. A colleague checks them by hand.
+# One per line: the number first, then a short note.
+ATR-006  second report of the date problem; fixed together with ATR-005
+ATR-007  not a bug; closed with an explanation
+ATR-011  version numbers and change log
